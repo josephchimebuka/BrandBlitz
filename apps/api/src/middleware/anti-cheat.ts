@@ -55,7 +55,7 @@ async function getThresholds(): Promise<AntiCheatThresholds> {
 }
 
 async function resolveSessionId(req: Request): Promise<string | undefined> {
-  const existingSessionId = (req as any).sessionId as string | undefined;
+  const existingSessionId = req.sessionId;
   if (existingSessionId) return existingSessionId;
 
   const challengeId = req.params.challengeId;
@@ -240,7 +240,7 @@ export async function enforceOneSessionPerChallenge(
   });
 
   if (session) {
-    (req as any).session = session;
+    req.session = session;
     next();
     return;
   }
@@ -281,16 +281,16 @@ export async function enforceOneSessionPerChallenge(
       // Concurrent request won the race and already created a new session.
       const refetched = await getSession(userId, challengeId);
       if (!refetched) throw createError("Session not found", 404);
-      (req as any).session = refetched;
+      req.session = refetched;
       next();
       return;
     }
-    (req as any).session = fresh;
+    req.session = fresh;
     next();
     return;
   }
 
-  (req as any).session = existing;
+  req.session = existing;
   next();
 }
 

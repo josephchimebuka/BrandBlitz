@@ -9,6 +9,7 @@ import cookieParser from "cookie-parser";
 import { registerRoutes } from "./routes";
 import healthRoutes from "./routes/health";
 import { errorHandler } from "./middleware/error";
+import "./middleware/authenticate";
 import { referralAttributionMiddleware } from "./middleware/referral-attribution";
 import { apiLimiter } from "./middleware/rate-limit";
 import { requireHttps } from "./middleware/require-https";
@@ -149,7 +150,7 @@ app.use(
     limit: "1mb",
     verify: (req, _res, buf) => {
       if (req.headers["x-webhook-signature"] || req.path.startsWith("/webhooks")) {
-        (req as any).rawBody = buf;
+        req.rawBody = buf;
       }
     },
   })

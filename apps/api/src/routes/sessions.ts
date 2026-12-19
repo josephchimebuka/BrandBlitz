@@ -191,7 +191,7 @@ router.post(
       throw createError("Challenge not available", 404);
     }
 
-    const session = (req as any).session;
+    const session = req.session;
     if (!session) throw createError("Session not found", 404);
 
     await markWarmupStarted(session.id);
@@ -225,7 +225,7 @@ router.post("/:challengeId/warmup-complete", authenticate, detectClockSkew, asyn
     const remainingMs = parseInt(unlockAt) - serverNow;
     if (remainingMs > 0) {
       const error = createError("Warm-up minimum not yet elapsed", 400, "WARMUP_TOO_FAST");
-      (error as any).remainingMs = remainingMs;
+      error.remainingMs = remainingMs;
       throw error;
     }
   }

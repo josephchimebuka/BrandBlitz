@@ -6,7 +6,9 @@ import { query } from "../db/index";
 
 const WEBHOOK_TIMESTAMP_TOLERANCE_SECONDS = 300;
 let secretsCache: { value: { current: string; pending?: string }; expiresAt: number } | null = null;
-export function resetWebhookSecretsCache(): void { secretsCache = null; }
+export function resetWebhookSecretsCache(): void {
+  secretsCache = null;
+}
 
 interface WebhookSecret {
   secret: string;
@@ -103,7 +105,7 @@ export async function verifyWebhook(
     return;
   }
 
-  const rawBody = (req as any).rawBody as Buffer | undefined;
+  const rawBody = req.rawBody;
   if (!rawBody) {
     res.status(500).json({ error: "Raw webhook payload unavailable" });
     return;

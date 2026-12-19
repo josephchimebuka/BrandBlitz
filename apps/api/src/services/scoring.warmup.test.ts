@@ -90,6 +90,40 @@ describe("completeWarmupWithLock", () => {
     expect(statements.some((sql) => sql.includes("session_round_scores"))).toBe(false);
   });
 
+  it("attaches remainingMs to a WARMUP_TOO_FAST error", async () => {
+    mocks.redisGet.mockResolvedValue(String(Date.now() + 2500));
+    mocks.connect.mockResolvedValue({
+      query: vi.fn(async (sql: string) => {
+        if (sql.includes("FOR UPDATE")) {
+          return {
+            rows: [
+              {
+                id: "session-1",
+                user_id: "user-1",
+                challenge_id: "challenge-1",
+                warmup_completed_at: null,
+              },
+            ],
+          };
+        }
+        return { rows: [] };
+      }),
+      release: vi.fn(),
+    });
+
+    await expect(
+      completeWarmupWithLock({
+        userId: "user-1",
+        challengeId: "challenge-1",
+        nowMs: () => Date.now(),
+      })
+    ).rejects.toMatchObject({
+      statusCode: 400,
+      code: "WARMUP_TOO_FAST",
+      remainingMs: expect.any(Number),
+    });
+  });
+
   it("rolls back and returns a conflict when the row lock times out", async () => {
     const query = vi.fn(async (sql: string) => {
       if (sql.includes("FOR UPDATE")) {

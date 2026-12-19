@@ -64,8 +64,14 @@ function isLockTimeout(error: unknown): boolean {
   );
 }
 
-function createServiceError(message: string, statusCode: number, code?: string): Error {
-  const error = new Error(message) as Error & { statusCode?: number; code?: string };
+export type ServiceError = Error & {
+  statusCode?: number;
+  code?: string;
+  remainingMs?: number;
+};
+
+function createServiceError(message: string, statusCode: number, code?: string): ServiceError {
+  const error = new Error(message) as ServiceError;
   error.statusCode = statusCode;
   error.code = code;
   return error;
@@ -112,7 +118,7 @@ export async function completeWarmupWithLock(params: {
             400,
             "WARMUP_TOO_FAST"
           );
-          (error as any).remainingMs = remainingMs;
+          error.remainingMs = remainingMs;
           throw error;
         }
       }

@@ -27,7 +27,7 @@ export function errorHandler(
   // Best-effort: if an active/warmup session is attached to this request,
   // mark it abandoned with reason 'error' so analytics can distinguish
   // server-error closures from timeouts and explicit quits.
-  const sessionId = (req as any).session?.id as string | undefined;
+  const sessionId = req.session?.id;
   if (sessionId) {
     void query(
       `UPDATE game_sessions
@@ -47,7 +47,7 @@ export function errorHandler(
 
   let statusCode = err.statusCode;
   let message = err.message;
-  const dbCode = (err as any).code;
+  const dbCode = err.code;
 
   if (err instanceof ZodError) {
     statusCode = 400;
