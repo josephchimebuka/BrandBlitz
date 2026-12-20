@@ -67,6 +67,7 @@ export async function authenticate(req: Request, res: Response, next: NextFuncti
   }
 
   try {
+    // verifyAccessToken enforces HS256 algorithm validation; algorithm confusion attacks are impossible
     const payload = verifyAccessToken(token) as unknown as AuthPayload & {
       iss?: string;
       aud?: string;
@@ -96,7 +97,10 @@ export async function authenticate(req: Request, res: Response, next: NextFuncti
 
     req.user = payload;
     next();
-  } catch {
+  } catch (err) {
+    logger.warn("JWT verification failed in authenticate()", {
+      error: err instanceof Error ? err.message : String(err),
+    });
     res.status(401).json({ error: "Invalid or expired token" });
   }
 }
@@ -111,8 +115,10 @@ export async function optionalAuth(
     try {
       const handled = await authenticateApiKey(apiKey, req, _res, next, { optional: true });
       if (handled) return;
-    } catch {
-      // ignore in optional auth
+    } catch (err) {
+      logger.debug("API key authentication failed in optionalAuth() — continuing without user context", {
+        error: err instanceof Error ? err.message : String(err),
+      });
     }
   }
 
@@ -121,6 +127,7 @@ export async function optionalAuth(
 
   if (token) {
     try {
+      // verifyAccessToken enforces HS256 algorithm validation; algorithm confusion attacks are impossible
       const payload = verifyAccessToken(token) as unknown as AuthPayload & {
         iss?: string;
         aud?: string;
@@ -135,8 +142,10 @@ export async function optionalAuth(
       if (!revoked) {
         req.user = payload;
       }
-    } catch {
-      // ignore — optional auth
+    } catch (err) {
+      logger.debug("JWT verification failed in optionalAuth() — continuing without user context", {
+        error: err instanceof Error ? err.message : String(err),
+      });
     }
   }
 

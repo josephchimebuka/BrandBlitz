@@ -37,7 +37,12 @@ export function errorHandler(
            updated_at = NOW()
        WHERE id = $1 AND status IN ('warmup', 'active')`,
       [sessionId]
-    ).catch(() => {});
+    ).catch((err) => {
+      logger.warn("Failed to mark session as abandoned after error handler", {
+        sessionId,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    });
   }
 
   let statusCode = err.statusCode;
