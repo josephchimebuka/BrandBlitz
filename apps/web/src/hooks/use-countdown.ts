@@ -25,40 +25,82 @@ export function useCountdown({
   const onExpireRef = useRef(onExpire);
   const pausedRef = useRef(paused);
   onExpireRef.current = onExpire;
-  pausedRef.current = paused;
+
+  // Tracks how much wall-clock time has been "frozen out" of a deadline-based
+  // countdown while paused (by the `paused` prop, tab-hidden, or window blur),
+  // plus the timestamp the current pause period started. These let a
+  // deadline-based timer actually stop advancing while paused, instead of
+  // always recomputing `deadlineAt - now()` regardless of pause state.
+  const pausedAccumMsRef = useRef(0);
+  const pauseStartedAtRef = useRef<number | null>(null);
+
+  // NOTE: `paused` is intentionally NOT a dependency of the effect below.
+  // Re-running the effect on every `paused` toggle previously reset the
+  // countdown back to full duration; instead we react to `paused` changes
+  // via pausedRef/pausedAccumMsRef without tearing down the interval.
+  useEffect(() => {
+    pausedRef.current = paused;
+    if (paused) {
+      if (pauseStartedAtRef.current == null) {
+        pauseStartedAtRef.current = Date.now();
+      }
+    } else if (pauseStartedAtRef.current != null) {
+      pausedAccumMsRef.current += Date.now() - pauseStartedAtRef.current;
+      pauseStartedAtRef.current = null;
+    }
+  }, [paused]);
 
   useEffect(() => {
     const totalMs = durationSeconds * 1000;
     setTimeLeftMs(totalMs);
-    setIsPaused(
-      paused || (typeof document !== "undefined" && document.visibilityState === "hidden")
-    );
+    pausedAccumMsRef.current = 0;
+    pauseStartedAtRef.current = pausedRef.current ? Date.now() : null;
+
+    const hiddenNow = typeof document !== "undefined" && document.visibilityState === "hidden";
+    setIsPaused(paused || hiddenNow);
 
     let remainingMs = deadlineAt != null ? Math.max(0, deadlineAt - Date.now()) : totalMs;
     let lastTickAt = Date.now();
     let expired = false;
-    let hidden = typeof document !== "undefined" && document.visibilityState === "hidden";
+    let hidden = hiddenNow;
     let blurred = false;
 
-    function readRemaining(): number {
+    // Returns whether the countdown should currently be frozen (not counting
+    // down), and ensures pausedAccumMsRef / pauseStartedAtRef stay in sync
+    // with that freeze state so a deadline-based timer's remaining time does
+    // not advance while frozen.
+    function syncFreezeState(): boolean {
+      const frozen = pausedRef.current || hidden || blurred;
+      if (frozen && pauseStartedAtRef.current == null) {
+        pauseStartedAtRef.current = Date.now();
+      } else if (!frozen && pauseStartedAtRef.current != null) {
+        pausedAccumMsRef.current += Date.now() - pauseStartedAtRef.current;
+        pauseStartedAtRef.current = null;
+      }
+      return frozen;
+    }
+
+    function readRemaining(now: number, frozen: boolean): number {
       if (deadlineAt != null) {
-        return Math.max(0, deadlineAt - Date.now());
+        // Subtract accumulated paused time (plus time paused so far in the
+        // current pause period) so the deadline-based timer actually freezes
+        // instead of continuing to count down against the raw deadline.
+        const pausedSoFar =
+          pausedAccumMsRef.current +
+          (frozen && pauseStartedAtRef.current != null ? now - pauseStartedAtRef.current : 0);
+        return Math.max(0, deadlineAt + pausedSoFar - now);
+      }
+      if (!frozen) {
+        remainingMs = Math.max(0, remainingMs - (now - lastTickAt));
       }
       return remainingMs;
     }
 
     function tick() {
       const now = Date.now();
-
-      if (!pausedRef.current && !hidden && !blurred && deadlineAt == null) {
-        remainingMs = Math.max(0, remainingMs - (now - lastTickAt));
-      }
-
+      const frozen = syncFreezeState();
+      const remaining = readRemaining(now, frozen);
       lastTickAt = now;
-      const remaining =
-        deadlineAt != null && !pausedRef.current && !hidden && !blurred
-          ? Math.max(0, deadlineAt - now)
-          : readRemaining();
 
       setTimeLeftMs(remaining);
       if (remaining === 0 && !expired) {
@@ -67,8 +109,7 @@ export function useCountdown({
       }
 
       // Sync isPaused state for UI display
-      const effectivelyPaused = pausedRef.current || hidden || blurred;
-      setIsPaused(effectivelyPaused);
+      setIsPaused(frozen);
     }
 
     const intervalId = setInterval(tick, 100);
@@ -88,12 +129,12 @@ export function useCountdown({
 
     function handleBlur() {
       blurred = true;
+      syncFreezeState();
       setIsPaused(true);
     }
 
     function handleFocus() {
       blurred = false;
-      setIsPaused(pausedRef.current || hidden);
       lastTickAt = Date.now();
       tick();
     }
@@ -112,7 +153,8 @@ export function useCountdown({
         window.removeEventListener("focus", handleFocus);
       }
     };
-  }, [durationSeconds, deadlineAt, paused]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `paused` handled by the effect above
+  }, [durationSeconds, deadlineAt]);
 
   return { timeLeftMs, isPaused };
 }

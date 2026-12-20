@@ -89,26 +89,33 @@ export async function sendWebhookRequestWithRetry(
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 5000);
 
-      const res = await fetch(url, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-BrandBlitz-Signature": `sha256=${signature}`,
-          "X-BrandBlitz-Event": eventType,
-          "User-Agent": "BrandBlitz-WebhookDispatcher/1.0",
-        },
-        body: payloadStr,
-        signal: controller.signal,
-      });
+      try {
+        const res = await fetch(url, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-BrandBlitz-Signature": `sha256=${signature}`,
+            "X-BrandBlitz-Event": eventType,
+            "User-Agent": "BrandBlitz-WebhookDispatcher/1.0",
+          },
+          body: payloadStr,
+          signal: controller.signal,
+        });
 
-      clearTimeout(timeoutId);
-      responseStatus = res.status;
-      responseBody = (await res.text()).slice(0, 1000);
+        responseStatus = res.status;
+        responseBody = (await res.text()).slice(0, 1000);
 
-      if (res.ok) {
-        success = true;
-      } else {
-        errorMessage = `HTTP error status ${res.status}`;
+        if (res.ok) {
+          success = true;
+        } else {
+          errorMessage = `HTTP error status ${res.status}`;
+        }
+      } finally {
+        // Always clear the abort timeout — on success, on a rejected fetch
+        // (network error), and on an abort — so a failed attempt never
+        // leaks a pending timer, which would otherwise accumulate across
+        // retries.
+        clearTimeout(timeoutId);
       }
     } catch (err) {
       errorMessage = err instanceof Error ? err.message : String(err);

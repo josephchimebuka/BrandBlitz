@@ -69,7 +69,8 @@ export async function notifyOvertakenParticipants(
     );
     const leaderCount = betterCount.rows[0]?.cnt ?? 1;
 
-    for (const row of overtaken.rows) {
+    for (let i = 0; i < overtaken.rows.length; i++) {
+      const row = overtaken.rows[i];
       const userId = row.user_id;
 
       // Throttle check via Redis
@@ -77,8 +78,12 @@ export async function notifyOvertakenParticipants(
       const alreadySent = await redis.get(key);
       if (alreadySent) continue;
 
-      // Approximate new rank (position in leaderboard after this submission)
-      const newRankForUser = leaderCount + 1;
+      // Each overtaken user's own new rank: leaderCount accounts for the
+      // sessions scoring >= newScore (including the new submission), and `i`
+      // is this user's 0-indexed position among the overtaken sessions
+      // (already ordered by total_score DESC), so each user gets their own
+      // resulting rank rather than a single shared value.
+      const newRankForUser = leaderCount + 1 + i;
 
       const notificationId = await dispatchNotification({
         userId,

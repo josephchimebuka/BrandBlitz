@@ -325,6 +325,200 @@ This document explains the canonical BrandBlitz schema, the current table relati
 - Domain owner: compliance.
 - Soft delete: none; acceptance history should be retained.
 
+## app_config
+
+- Purpose: runtime-tunable key/value configuration (e.g. anti-cheat thresholds), added in `migrations/011_app_config.sql`.
+- Key columns
+  - `key`: PK, config key
+  - `value`: JSONB config value
+  - `updated_at`: maintained by the `app_config_updated_at` trigger
+- Soft delete: none.
+- Retention: rows are updated in place; no history is kept.
+- Domain owner: platform configuration.
+
+## gdpr_erasure_requests
+
+- Purpose: tracks pending/executed/cancelled right-to-erasure requests, added in `migrations/023_gdpr_erasure.sql`.
+- Key columns
+  - `id`: PK
+  - `user_id`: FK to `users(id)` with `ON DELETE CASCADE`
+  - `requested_at`, `execute_at`: request time and the scheduled execution time (30-day grace period)
+  - `cancelled_at`, `executed_at`: set when the request is cancelled or carried out
+  - `admin_id`: FK to `users(id)` with `ON DELETE SET NULL`, the admin who actioned the request (if any)
+- Indexes
+  - `idx_gdpr_erasure_user_id`
+- FK semantics: request rows are removed if the user is deleted; `admin_id` is cleared if the admin user is deleted.
+- Soft delete: none.
+- Retention: the actual anonymisation is performed by the `gdpr-erasure` BullMQ worker once `execute_at` elapses.
+- Domain owner: compliance.
+
+## notifications
+
+- Purpose: per-user notification center records (payout receipts, badge awards, streak milestones, challenge reminders, and rank-overtaken alerts), added in `migrations/035_notifications.sql`.
+- Key columns
+  - `id`: PK
+  - `user_id`: FK to `users(id)` with `ON DELETE CASCADE`
+  - `type`: enum `notification_type` — `payout_received`, `badge_earned`, `streak_milestone`, plus `challenge_reminder` and `rank_overtaken` added in `migrations/043_challenge_reminders_and_api_keys.sql`
+  - `payload`: JSONB notification payload
+  - `read_at`: set when the user reads the notification
+- Indexes
+  - `idx_notifications_user_unread` (partial, on `user_id, created_at DESC` where `read_at IS NULL`)
+- FK semantics: notifications are removed if the user is deleted.
+- Soft delete: none.
+- Retention: read notifications are retained; no automatic pruning.
+- Domain owner: notifications.
+
+## leagues
+
+- Purpose: configurable per-brand league scoring weights, added in `migrations/041_experiments_moderation_and_league_weights.sql`.
+- Key columns
+  - `id`: PK
+  - `brand_id`: FK to `brands(id)` with `ON DELETE CASCADE` (nullable for global leagues, e.g. seeded `bronze`/`silver`/`gold`)
+  - `name`: league name
+  - `scoring_weights`: JSONB `{speed, accuracy, streak}`, constrained by `leagues_scoring_weights_shape` to each be between 0 and 1 and sum to ~1
+- FK semantics: leagues are removed if the owning brand is deleted.
+- Soft delete: none.
+- Retention: leagues are retained indefinitely.
+- Domain owner: league scoring. `league_assignments.league_id`/`scoring_weights` reference this table.
+
+## challenge_variants
+
+- Purpose: A/B test variants of a challenge's question configuration, added in `migrations/041_experiments_moderation_and_league_weights.sql`.
+- Key columns
+  - `id`: PK
+  - `challenge_id`: FK to `challenges(id)` with `ON DELETE CASCADE`
+  - `name`: variant name, unique per challenge (`challenge_variants_challenge_name_idx`)
+  - `question_config`: JSONB variant-specific question configuration
+  - `status`: `active`, `ended`, or `promoted`
+- FK semantics: variants are removed if the parent challenge is deleted.
+- Soft delete: none; lifecycle tracked via `status`.
+- Retention: retained indefinitely for experiment history.
+- Domain owner: challenge experimentation. `game_sessions.variant_id` references this table.
+
+## challenge_tiers
+
+- Purpose: entry-fee/prize-pool tiers for a challenge, added in `migrations/041_experiments_moderation_and_league_weights.sql`.
+- Key columns
+  - `id`: PK
+  - `challenge_id`: FK to `challenges(id)` with `ON DELETE CASCADE`
+  - `name`: tier name, unique per challenge (`challenge_tiers_challenge_name_idx`)
+  - `entry_fee_stroops`: entry fee, must be `>= 0`
+  - `prize_pool_stroops`: prize pool, must be `> 0`
+- FK semantics: tiers are removed if the parent challenge is deleted.
+- Soft delete: none.
+- Retention: retained indefinitely.
+- Domain owner: challenge monetization. `game_sessions.tier_id` references this table.
+
+## user_blocks
+
+- Purpose: records a user blocking another user, added in `migrations/041_experiments_moderation_and_league_weights.sql`.
+- Key columns
+  - `blocker_id`, `blocked_id`: composite PK, both FK to `users(id)` with `ON DELETE CASCADE`
+  - `created_at`: when the block was created
+- Constraints
+  - `user_blocks_no_self` prevents a user from blocking themselves.
+- FK semantics: block rows are removed if either user is deleted.
+- Soft delete: none; a block is removed by deleting the row.
+- Retention: retained until unblocked.
+- Domain owner: trust & safety.
+
+## user_reports
+
+- Purpose: user-submitted reports against other users, added in `migrations/041_experiments_moderation_and_league_weights.sql`.
+- Key columns
+  - `id`: PK
+  - `reporter_id`, `reported_id`: FK to `users(id)` with `ON DELETE CASCADE`
+  - `reason`, `details`: report reason and free-text details
+  - `status`: `open`, `resolved`, or `dismissed`
+  - `resolved_by`: FK to `users(id)` with `ON DELETE SET NULL`
+  - `resolved_at`: when the report was resolved
+- Constraints
+  - `user_reports_no_self` prevents a user from reporting themselves.
+- Indexes
+  - `user_reports_status_created_idx` (`status`, `created_at DESC`)
+- FK semantics: reports are removed if either the reporter or reported user is deleted; `resolved_by` is cleared if the resolving admin is deleted.
+- Soft delete: none; lifecycle tracked via `status`.
+- Retention: retained indefinitely.
+- Domain owner: trust & safety.
+
+## challenge_licenses
+
+- Purpose: opt-in brand-to-brand licensing of a challenge format, added in `migrations/040_challenge_licenses.sql`.
+- Key columns
+  - `id`: PK
+  - `source_challenge_id`: FK to `challenges(id)` with `ON DELETE RESTRICT`
+  - `licensor_brand_id`, `licensee_brand_id`: FK to `brands(id)` with `ON DELETE RESTRICT`
+  - `fee_bps`: license fee in basis points (0–5000)
+- Constraints
+  - `challenge_licenses_distinct_brands` prevents a brand from licensing to itself.
+  - `challenge_licenses_unique_acquisition`: `UNIQUE (source_challenge_id, licensee_brand_id)`.
+- Indexes
+  - `idx_challenge_licenses_licensor`, `idx_challenge_licenses_licensee`
+- FK semantics: deleting a referenced challenge or brand is restricted while licenses exist.
+- Soft delete: none.
+- Retention: retained indefinitely.
+- Domain owner: challenge licensing. `challenges.challenge_license_id` references this table for licensed copies.
+
+## challenge_reminders
+
+- Purpose: scheduled reminder emails for an upcoming challenge, added in `migrations/043_challenge_reminders_and_api_keys.sql`.
+- Key columns
+  - `id`: PK
+  - `challenge_id`: FK to `challenges(id)` with `ON DELETE CASCADE`
+  - `user_id`: FK to `users(id)` with `ON DELETE CASCADE` (nullable, for non-account reminders)
+  - `email`: recipient email
+  - `lead_time_minutes`: minutes before challenge start to send the reminder
+  - `scheduled_for`: computed send time
+  - `sent_at`: set once sent
+- Constraints
+  - `unq_challenge_email_reminder`: `UNIQUE (challenge_id, email)`
+- Indexes
+  - `idx_challenge_reminders_dispatch` (`challenge_id`, `sent_at`)
+- FK semantics: reminders are removed if the challenge or user is deleted.
+- Soft delete: none.
+- Retention: retained after sending for dispatch-history purposes.
+- Domain owner: notifications.
+
+## api_keys
+
+- Purpose: personal, read-only programmatic API keys, added in `migrations/043_challenge_reminders_and_api_keys.sql`.
+- Key columns
+  - `id`: PK
+  - `user_id`: FK to `users(id)` with `ON DELETE CASCADE`
+  - `name`: user-facing label for the key
+  - `key_prefix`: non-secret prefix shown to the user
+  - `key_hash`: unique hash of the full key
+  - `scopes`: text array of granted scopes, defaults to `{read:stats}`
+  - `last_used_at`, `revoked_at`: usage and revocation timestamps
+- Indexes
+  - `idx_api_keys_user_id`
+  - `idx_api_keys_hash` (partial, where `revoked_at IS NULL`)
+- FK semantics: keys are removed if the owning user is deleted.
+- Soft delete: revocation is tracked via `revoked_at` rather than row deletion.
+- Retention: revoked keys are retained for audit purposes.
+- Domain owner: API access control.
+
+## push_subscriptions
+
+- Purpose: one row per browser/device Web Push subscription, so notifications can be delivered when the user has no tab open, added in `migrations/044_web_push_subscriptions.sql`.
+- Key columns
+  - `id`: PK
+  - `user_id`: FK to `users(id)` with `ON DELETE CASCADE`
+  - `endpoint`: push service endpoint URL (max 2048 chars)
+  - `p256dh`, `auth`: push subscription keys
+  - `user_agent`: originating browser/device
+  - `failure_count`: incremented on delivery failure
+  - `last_used_at`: last successful delivery
+- Constraints
+  - `unq_push_subscriptions_user_endpoint`: `UNIQUE (user_id, endpoint)`
+- Indexes
+  - `idx_push_subscriptions_user_id`
+  - `idx_push_subscriptions_failures` (partial, where `failure_count > 0`) to support pruning repeatedly-failing subscriptions
+- FK semantics: subscriptions are removed if the owning user is deleted.
+- Soft delete: none; failing subscriptions are pruned based on `failure_count`.
+- Retention: pruned periodically based on failure count; otherwise retained.
+- Domain owner: notifications. Delivery is gated by `users.push_notifications_enabled` (added in the same migration).
+
 ## archive tables
 
 - Tables: `challenges_archive` and `game_sessions_archive`, created in `apps/api/migrations/0007-archive-tables.sql`.
