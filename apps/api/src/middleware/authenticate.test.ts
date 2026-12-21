@@ -7,9 +7,10 @@ const SECRET = "test_secret_test_secret_test_secret_123";
 const mocks = vi.hoisted(() => ({
   redisGet: vi.fn(),
   loggerWarn: vi.fn(),
+  loggerDebug: vi.fn(),
 }));
 
-vi.mock("../lib/logger", () => ({ logger: { warn: mocks.loggerWarn } }));
+vi.mock("../lib/logger", () => ({ logger: { warn: mocks.loggerWarn, debug: mocks.loggerDebug } }));
 
 vi.mock("../lib/config", () => ({
   config: {
@@ -342,5 +343,278 @@ describe("authenticate middleware - additional edge cases", () => {
     await authenticate(req as any, res, next);
 
     expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ error: expect.any(String) }));
+  });
+});
+
+describe("authenticate middleware - JWT coverage gaps (#1514)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.redisGet.mockResolvedValue(null);
+  });
+
+  function reqWith(token: string, overrides: Record<string, unknown> = {}) {
+    return { ...mockReq(token), method: "GET", path: "/me", ...overrides };
+  }
+
+  describe("valid tokens", () => {
+    it("passes a valid token through with the full payload and no error response", async () => {
+      const token = signToken(
+        { sub: "user1", email: "user@example.com", role: "player" },
+        { expiresIn: "15m" }
+      );
+      const req = reqWith(token);
+      const res = mockRes();
+
+      await authenticate(req as any, res, next);
+
+      expect(next).toHaveBeenCalledTimes(1);
+      expect(res.status).not.toHaveBeenCalled();
+      expect(req.user).toMatchObject({
+        sub: "user1",
+        email: "user@example.com",
+        role: "player",
+        iss: "brandblitz-api",
+        aud: "brandblitz-client",
+      });
+    });
+  });
+
+  describe("expiration", () => {
+    it("rejects a token that expired one second ago", async () => {
+      const now = Math.floor(Date.now() / 1000);
+      const token = signToken({ sub: "user1", iat: now - 60, exp: now - 1 });
+      const req = reqWith(token);
+      const res = mockRes();
+
+      await authenticate(req as any, res, next);
+
+      expect(res.status).toHaveBeenCalledWith(401);
+      expect(res.json).toHaveBeenCalledWith({ error: "Invalid or expired token" });
+      expect(next).not.toHaveBeenCalled();
+    });
+
+    it("logs the expiry and does not check revocation for an expired token", async () => {
+      const token = signToken({ sub: "user1" }, { expiresIn: "-1m" });
+
+      await authenticate(reqWith(token) as any, mockRes(), next);
+
+      expect(mocks.loggerWarn).toHaveBeenCalledWith("JWT verification failed in authenticate()", {
+        error: "jwt expired",
+      });
+      expect(mocks.redisGet).not.toHaveBeenCalled();
+    });
+
+    it("rejects a token that is not valid yet (nbf in the future)", async () => {
+      const token = signToken({ sub: "user1" }, { expiresIn: "1h", notBefore: "10m" });
+      const req = reqWith(token);
+      const res = mockRes();
+
+      await authenticate(req as any, res, next);
+
+      expect(res.status).toHaveBeenCalledWith(401);
+      expect(next).not.toHaveBeenCalled();
+      expect(req.user).toBeUndefined();
+    });
+
+    it("leaves an expired token unauthenticated in optional auth", async () => {
+      const token = signToken({ sub: "user1" }, { expiresIn: "-1h" });
+      const req = reqWith(token);
+      const res = mockRes();
+
+      await authenticateOptional(req as any, res, next);
+
+      expect(req.user).toBeUndefined();
+      expect(res.status).not.toHaveBeenCalled();
+      expect(next).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe("issuer and audience", () => {
+    it("rejects a token with both a wrong issuer and a wrong audience", async () => {
+      const token = jwt.sign({ sub: "user1", iss: "evil-service", aud: "evil-client" }, SECRET, {
+        expiresIn: "1h",
+      });
+      const req = reqWith(token);
+      const res = mockRes();
+
+      await authenticate(req as any, res, next);
+
+      expect(res.status).toHaveBeenCalledWith(401);
+      expect(res.json).toHaveBeenCalledWith({ error: "Invalid or expired token" });
+      expect(next).not.toHaveBeenCalled();
+      expect(req.user).toBeUndefined();
+    });
+
+    it("rejects an audience given as an array, even if it contains the expected value", async () => {
+      const token = jwt.sign(
+        { sub: "user1", iss: "brandblitz-api", aud: ["brandblitz-client", "other"] },
+        SECRET,
+        { expiresIn: "1h" }
+      );
+      const res = mockRes();
+
+      await authenticate(reqWith(token) as any, res, next);
+
+      expect(res.status).toHaveBeenCalledWith(401);
+      expect(next).not.toHaveBeenCalled();
+    });
+
+    it("rejects an issuer that only differs in case", async () => {
+      const token = jwt.sign(
+        { sub: "user1", iss: "BrandBlitz-API", aud: "brandblitz-client" },
+        SECRET,
+        { expiresIn: "1h" }
+      );
+      const res = mockRes();
+
+      await authenticate(reqWith(token) as any, res, next);
+
+      expect(res.status).toHaveBeenCalledWith(401);
+    });
+
+    it("rejects a wrong issuer before checking revocation in Redis", async () => {
+      const token = jwt.sign({ sub: "user1", iss: "evil", aud: "brandblitz-client" }, SECRET, {
+        expiresIn: "1h",
+      });
+
+      await authenticate(reqWith(token) as any, mockRes(), next);
+
+      expect(mocks.redisGet).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("malformed and tampered tokens", () => {
+    it("rejects an unsigned token (alg: none)", async () => {
+      const header = Buffer.from(JSON.stringify({ alg: "none", typ: "JWT" })).toString("base64url");
+      const body = Buffer.from(
+        JSON.stringify({
+          sub: "attacker",
+          iss: "brandblitz-api",
+          aud: "brandblitz-client",
+          exp: Math.floor(Date.now() / 1000) + 3600,
+        })
+      ).toString("base64url");
+      const req = reqWith(`${header}.${body}.`);
+      const res = mockRes();
+
+      await authenticate(req as any, res, next);
+
+      expect(res.status).toHaveBeenCalledWith(401);
+      expect(next).not.toHaveBeenCalled();
+      expect(req.user).toBeUndefined();
+    });
+
+    it("rejects a token signed with the right secret but a different algorithm (HS512)", async () => {
+      const token = jwt.sign(
+        { sub: "user1", iss: "brandblitz-api", aud: "brandblitz-client" },
+        SECRET,
+        {
+          algorithm: "HS512",
+          expiresIn: "1h",
+        }
+      );
+      const res = mockRes();
+
+      await authenticate(reqWith(token) as any, res, next);
+
+      expect(res.status).toHaveBeenCalledWith(401);
+      expect(next).not.toHaveBeenCalled();
+    });
+
+    it("rejects a token whose payload was altered after signing", async () => {
+      const token = signToken({ sub: "user1", role: "player" }, { expiresIn: "1h" });
+      const [header, , signature] = token.split(".");
+      const forgedBody = Buffer.from(
+        JSON.stringify({
+          sub: "user1",
+          role: "admin",
+          iss: "brandblitz-api",
+          aud: "brandblitz-client",
+          exp: Math.floor(Date.now() / 1000) + 3600,
+        })
+      ).toString("base64url");
+      const req = reqWith(`${header}.${forgedBody}.${signature}`);
+      const res = mockRes();
+
+      await authenticate(req as any, res, next);
+
+      expect(res.status).toHaveBeenCalledWith(401);
+      expect(req.user).toBeUndefined();
+    });
+
+    it.each([
+      ["a header that is not JSON", "bm90LWpzb24.e30.c2ln"],
+      ["only two segments", "eyJhbGciOiJIUzI1NiJ9.e30"],
+      ["four segments", "a.b.c.d"],
+    ])("rejects a token with %s", async (_label, token) => {
+      const res = mockRes();
+
+      await authenticate(reqWith(token) as any, res, next);
+
+      expect(res.status).toHaveBeenCalledWith(401);
+      expect(res.json).toHaveBeenCalledWith({ error: "Invalid or expired token" });
+      expect(next).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["a lowercase bearer scheme", "bearer abc.def.ghi"],
+      ["a Basic scheme", "Basic dXNlcjpwYXNz"],
+      ["a raw token with no scheme", "abc.def.ghi"],
+    ])("returns 401 No token provided for %s", async (_label, authorization) => {
+      const res = mockRes();
+
+      await authenticate(
+        { headers: { authorization }, method: "GET", path: "/me" } as any,
+        res,
+        next
+      );
+
+      expect(res.status).toHaveBeenCalledWith(401);
+      expect(res.json).toHaveBeenCalledWith({ error: "No token provided" });
+      expect(next).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("impersonated sessions", () => {
+    function impersonationToken() {
+      return signToken(
+        { sub: "user1", isImpersonated: true, impersonatedBy: "admin1" },
+        { expiresIn: "1h" }
+      );
+    }
+
+    it("allows read-only requests", async () => {
+      const req = reqWith(impersonationToken(), { method: "GET" });
+
+      await authenticate(req as any, mockRes(), next);
+
+      expect(next).toHaveBeenCalledTimes(1);
+      expect(req.user).toMatchObject({ sub: "user1", isImpersonated: true });
+    });
+
+    it("blocks mutating requests with 403", async () => {
+      const req = reqWith(impersonationToken(), { method: "POST", path: "/sessions" });
+      const res = mockRes();
+
+      await authenticate(req as any, res, next);
+
+      expect(res.status).toHaveBeenCalledWith(403);
+      expect(res.json).toHaveBeenCalledWith(
+        expect.objectContaining({ code: "IMPERSONATION_READ_ONLY" })
+      );
+      expect(next).not.toHaveBeenCalled();
+      expect(req.user).toBeUndefined();
+    });
+
+    it("still allows the impersonation exit endpoint", async () => {
+      const req = reqWith(impersonationToken(), {
+        method: "POST",
+        path: "/admin/impersonate-exit",
+      });
+
+      await authenticate(req as any, mockRes(), next);
+
+      expect(next).toHaveBeenCalledTimes(1);
+    });
   });
 });
