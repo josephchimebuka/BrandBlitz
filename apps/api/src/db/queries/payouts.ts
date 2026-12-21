@@ -2,7 +2,7 @@ import { query } from "../index";
 import { usdcToStroops } from "../../lib/usdc";
 import { encodeCursor, buildCursorWhereSimple, decodeCursorSafe } from "../pagination";
 
-export type PayoutStatus = "pending" | "sent" | "confirmed" | "failed";
+export type PayoutStatus = "pending" | "sent" | "confirmed" | "failed" | "skipped_dust";
 
 export interface Payout {
   id: string;
@@ -34,18 +34,21 @@ export async function createPayout(data: {
      VALUES ($1,$2,$3,$4)
      ON CONFLICT (challenge_id, user_id) DO UPDATE
        SET stellar_address = CASE
-             WHEN payouts.status IN ('sent', 'confirmed') THEN payouts.stellar_address
+             WHEN payouts.status IN ('sent', 'confirmed', 'skipped_dust') THEN payouts.stellar_address
              ELSE EXCLUDED.stellar_address
            END,
            amount_stroops = CASE
-             WHEN payouts.status IN ('sent', 'confirmed') THEN payouts.amount_stroops
+             WHEN payouts.status IN ('sent', 'confirmed', 'skipped_dust') THEN payouts.amount_stroops
              ELSE EXCLUDED.amount_stroops
            END,
            status = CASE
              WHEN payouts.status = 'failed' THEN 'pending'
              ELSE payouts.status
            END,
-           error_message = NULL
+           error_message = CASE
+             WHEN payouts.status = 'failed' THEN NULL
+             ELSE payouts.error_message
+           END
      RETURNING *, (amount_stroops::numeric / 10000000)::numeric(20,7)::text AS amount_usdc`,
     [data.challengeId, data.userId, data.stellarAddress, amountStroops]
   );

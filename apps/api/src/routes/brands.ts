@@ -47,6 +47,7 @@ import { authenticate } from "../middleware/authenticate";
 import { requireCurrentTosAccepted } from "../middleware/require-tos";
 import { createError } from "../middleware/error";
 import { logger } from "../lib/logger";
+import { metrics } from "../lib/metrics";
 import { config } from "../lib/config";
 import { generateDepositMemo, MIN_POOL_STROOPS } from "@brandblitz/stellar";
 import { query } from "../db/index";
@@ -1093,11 +1094,13 @@ router.post("/challenges", authenticate, requireCurrentTosAccepted, async (req, 
   }
 
   const distractorBrands = await getRecentDistractorBrands(body.brandId);
-  if (distractorBrands.length === 0) {
+  const isUsingFallbackDistractors = distractorBrands.length === 0;
+  if (isUsingFallbackDistractors) {
     logger.warn("Distractor pool is empty; using fallback options for generated questions", {
       brandId: body.brandId,
       challengeId: challenge.id,
     });
+    metrics.inc("challenge.created_with_fallback_distractors_total", { brandId: body.brandId });
   }
 
   // Auto-generate questions from brand kit (uses other brands as distractors if available)
@@ -1106,6 +1109,9 @@ router.post("/challenges", authenticate, requireCurrentTosAccepted, async (req, 
 
   res.status(201).json({
     challenge,
+    questions,
+    distractorCount: distractorBrands.length,
+    isUsingFallback: isUsingFallbackDistractors,
     depositInstructions: {
       hotWalletAddress: config.HOT_WALLET_PUBLIC_KEY,
       memo: depositMemo,

@@ -128,6 +128,39 @@ describe("Questions Generation Engine", () => {
     expect(r3.prompt_type).toBe("productImage1");
   });
 
+  it("builds fallback distractors when pool is empty (0 distractors)", () => {
+    const result = generateChallengeQuestions("challenge-1", makeBrand(), []);
+    expect(result).toHaveLength(3);
+    result.forEach((q) => {
+      const options = [q.option_a, q.option_b, q.option_c, q.option_d];
+      expect(options).toContain(q.correct_answer);
+      expect(options.filter((o) => o === "Option A").length).toBe(1);
+      expect(new Set(options).size).toBe(4);
+    });
+  });
+
+  it("builds questions when pool has 1 distractor brand", () => {
+    const pool = [{ name: "Other", tagline: "Other tag", usp: "Other usp" }];
+    const result = generateChallengeQuestions("challenge-1", makeBrand(), pool);
+    expect(result).toHaveLength(3);
+    result.forEach((q) => {
+      const options = [q.option_a, q.option_b, q.option_c, q.option_d];
+      expect(options).toContain(q.correct_answer);
+      expect(new Set(options).size).toBe(4);
+    });
+  });
+
+  it("builds questions when pool has 5+ distractors", () => {
+    const result = generateChallengeQuestions("challenge-1", makeBrand(), distractorPool);
+    expect(result).toHaveLength(3);
+    result.forEach((q) => {
+      const options = [q.option_a, q.option_b, q.option_c, q.option_d];
+      expect(options).toContain(q.correct_answer);
+      expect(options).not.toContain("");
+      expect(new Set(options).size).toBe(4);
+    });
+  });
+
   it("overrides question_text per round from question_template", () => {
     const brand = makeBrand({
       question_template: {

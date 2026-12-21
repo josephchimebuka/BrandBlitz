@@ -58,7 +58,7 @@ async function revokeSessionToken(sessionId: string, token: string, exp: number)
 
 const AnswerSchema = z.object({
   selectedOption: z.enum(["A", "B", "C", "D"]).nullable(),
-  reactionTimeMs: z.number().int().min(0),
+  reactionTimeMs: z.number().int().min(0).max(30_000),
 });
 
 function lastAnsweredRound(session: {

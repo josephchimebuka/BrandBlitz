@@ -210,17 +210,59 @@ describe("anti-cheat middleware", () => {
       );
     });
 
-    it("flags with info severity if reaction time is above maximum", async () => {
+    it("flags with info severity if reaction time is above maximum threshold config", async () => {
       req.body.reactionTimeMs = 35000;
 
-      await validateReactionTime(req, res, next);
+      await expect(validateReactionTime(req, res, next)).rejects.toMatchObject({
+        statusCode: 400,
+        code: "INVALID_REACTION_TIME",
+      });
+    });
 
-      expect(next).toHaveBeenCalled();
-      expect(fraudQueries.createFraudFlag).toHaveBeenCalled();
-      expect(metrics.inc).toHaveBeenCalledWith(
-        "antiCheat.flags_total",
-        expect.objectContaining({ severity: "info" })
-      );
+    it("rejects missing reactionTimeMs with 400", async () => {
+      delete req.body.reactionTimeMs;
+
+      await expect(validateReactionTime(req, res, next)).rejects.toMatchObject({
+        statusCode: 400,
+        code: "INVALID_REACTION_TIME",
+      });
+      expect(next).not.toHaveBeenCalled();
+    });
+
+    it("rejects string reactionTimeMs with 400", async () => {
+      req.body.reactionTimeMs = "100";
+
+      await expect(validateReactionTime(req, res, next)).rejects.toMatchObject({
+        statusCode: 400,
+        code: "INVALID_REACTION_TIME",
+      });
+    });
+
+    it("rejects negative reactionTimeMs with 400", async () => {
+      req.body.reactionTimeMs = -1;
+
+      await expect(validateReactionTime(req, res, next)).rejects.toMatchObject({
+        statusCode: 400,
+        code: "INVALID_REACTION_TIME",
+      });
+    });
+
+    it("rejects NaN reactionTimeMs with 400", async () => {
+      req.body.reactionTimeMs = Number.NaN;
+
+      await expect(validateReactionTime(req, res, next)).rejects.toMatchObject({
+        statusCode: 400,
+        code: "INVALID_REACTION_TIME",
+      });
+    });
+
+    it("rejects reactionTimeMs over 30s with 400", async () => {
+      req.body.reactionTimeMs = 30001;
+
+      await expect(validateReactionTime(req, res, next)).rejects.toMatchObject({
+        statusCode: 400,
+        code: "INVALID_REACTION_TIME",
+      });
     });
   });
 
