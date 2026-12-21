@@ -94,7 +94,10 @@ async function recordFraudFlagBestEffort(
     logger.warn("Failed to record anti-cheat fraud flag; continuing request handling", {
       flagType,
       userId: req.user?.sub,
-      error: (error as Error).message,
+      sessionId: await resolveSessionId(req).catch(() => undefined),
+      details,
+      error: error instanceof Error ? error.message : String(error),
+      stack: error instanceof Error ? error.stack : undefined,
     });
   }
 }

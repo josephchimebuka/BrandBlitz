@@ -2,6 +2,7 @@ import { Router } from "express";
 import { z } from "zod";
 import { findUserById, upsertUser, updateLastLogin } from "../db/queries/users";
 import { createError } from "../middleware/error";
+import { logger } from "../lib/logger";
 import { authLimiter } from "../middleware/rate-limit";
 import { authenticate, tokenRevocationKey, tokenTtlSeconds } from "../middleware/authenticate";
 import { redis } from "../lib/redis";
@@ -129,7 +130,10 @@ router.post("/refresh", async (req, res) => {
   let payload: ReturnType<typeof verifyRefreshToken>;
   try {
     payload = verifyRefreshToken(refreshToken);
-  } catch {
+  } catch (err) {
+    logger.warn("Failed to verify refresh token", {
+      error: err instanceof Error ? err.message : String(err),
+    });
     throw createError("Invalid refresh token", 401, "INVALID_REFRESH_TOKEN");
   }
 
@@ -160,8 +164,10 @@ router.post("/logout", async (req, res) => {
       const payload = verifyAccessToken(accessToken);
       const ttl = tokenTtlSeconds(payload);
       await redis.set(tokenRevocationKey(accessToken), "1", "EX", ttl).catch(() => null);
-    } catch {
-      /* already invalid or expired */
+    } catch (err) {
+      logger.debug("Failed to revoke access token during logout", {
+        error: err instanceof Error ? err.message : String(err),
+      });
     }
   }
 
@@ -170,8 +176,10 @@ router.post("/logout", async (req, res) => {
     try {
       const p = verifyRefreshToken(body.data.refreshToken);
       await markJtiUsed(p.jti);
-    } catch {
-      /* already invalid */
+    } catch (err) {
+      logger.debug("Failed to mark refresh token JTI as used during logout", {
+        error: err instanceof Error ? err.message : String(err),
+      });
     }
   }
   res.json({ ok: true });
