@@ -223,13 +223,9 @@ export async function recordRoundScore(
   answer: string | null = null,
   reactionTimeMs: number | null = null
 ): Promise<void> {
-  if (![1, 2, 3].includes(round)) {
+  if (round !== 1 && round !== 2 && round !== 3) {
     throw new Error("Invalid round");
   }
-
-  const roundColumn = `round_${round}_score`;
-  const answerColumn = `round_${round}_answer`;
-  const reactionColumn = `round_${round}_reaction_ms`;
 
   await query(
     `WITH upserted AS (
@@ -242,9 +238,15 @@ export async function recordRoundScore(
        RETURNING session_id, score, answer, reaction_time_ms
      )
      UPDATE game_sessions
-     SET ${roundColumn} = (SELECT score FROM upserted),
-         ${answerColumn} = (SELECT answer FROM upserted),
-         ${reactionColumn} = (SELECT reaction_time_ms FROM upserted)
+     SET round_1_score = CASE WHEN $2 = 1 THEN (SELECT score FROM upserted) ELSE round_1_score END,
+         round_1_answer = CASE WHEN $2 = 1 THEN (SELECT answer FROM upserted) ELSE round_1_answer END,
+         round_1_reaction_ms = CASE WHEN $2 = 1 THEN (SELECT reaction_time_ms FROM upserted) ELSE round_1_reaction_ms END,
+         round_2_score = CASE WHEN $2 = 2 THEN (SELECT score FROM upserted) ELSE round_2_score END,
+         round_2_answer = CASE WHEN $2 = 2 THEN (SELECT answer FROM upserted) ELSE round_2_answer END,
+         round_2_reaction_ms = CASE WHEN $2 = 2 THEN (SELECT reaction_time_ms FROM upserted) ELSE round_2_reaction_ms END,
+         round_3_score = CASE WHEN $2 = 3 THEN (SELECT score FROM upserted) ELSE round_3_score END,
+         round_3_answer = CASE WHEN $2 = 3 THEN (SELECT answer FROM upserted) ELSE round_3_answer END,
+         round_3_reaction_ms = CASE WHEN $2 = 3 THEN (SELECT reaction_time_ms FROM upserted) ELSE round_3_reaction_ms END
      WHERE id = $1`,
     [sessionId, round, score, answer, reactionTimeMs]
   );

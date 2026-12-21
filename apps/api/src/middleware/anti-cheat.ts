@@ -1,4 +1,5 @@
 import type { Request, Response, NextFunction } from "express";
+import { z } from "zod";
 import { redis } from "../lib/redis";
 import { createFraudFlag } from "../db/queries/fraud-flags";
 import { getConfig } from "../db/queries/config";
@@ -143,6 +144,12 @@ export async function detectClockSkew(
   next();
 }
 
+const reactionTimeSchema = z
+  .object({
+    reactionTimeMs: z.number().int().min(0).max(MAX_HUMAN_REACTION_MS),
+  })
+  .strict();
+
 /**
  * Anti-cheat Layer 3 — server-side timing validation.
  * Validates that answer submission timing falls within human range.
@@ -153,12 +160,21 @@ export async function validateReactionTime(
   _res: Response,
   next: NextFunction
 ): Promise<void> {
-  const { reactionTimeMs } = req.body as { reactionTimeMs?: number };
-
-  if (reactionTimeMs === undefined) {
-    next();
-    return;
+  const raw = (req.body as { reactionTimeMs?: unknown }).reactionTimeMs;
+  if (raw === undefined) {
+    throw createError("reactionTimeMs is required", 400, "INVALID_REACTION_TIME");
   }
+
+  const parsed = reactionTimeSchema.safeParse({ reactionTimeMs: raw });
+  if (!parsed.success) {
+    await recordFraudFlagBestEffort(req, "invalid_reaction_time", {
+      reactionTimeMs: raw,
+      severity: "warning",
+    });
+    throw createError("Invalid reactionTimeMs", 400, "INVALID_REACTION_TIME");
+  }
+
+  const { reactionTimeMs } = parsed.data;
 
   if (reactionTimeMs < BOT_REACTION_THRESHOLD_MS) {
     await recordFraudFlagBestEffort(req, "reaction_time_bot_threshold", {

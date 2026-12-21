@@ -167,4 +167,33 @@ describe("processPayout - batch building edge cases", () => {
     expect(mocks.submitBatchPayout).toHaveBeenCalledTimes(1);
     expect(mocks.submitBatchPayout.mock.calls[0][0]).toHaveLength(51);
   });
+
+  it("marks dust payouts as skipped_dust and does not submit them", async () => {
+    mocks.getChallengeById.mockResolvedValue({
+      id: "challenge-1",
+      status: "ended",
+      pool_amount_stroops: "2",
+      pool_amount_usdc: "0.0000002",
+    });
+    mocks.getLeaderboard.mockResolvedValue([
+      makeSession(0, 100),
+      makeSession(1, 1),
+    ]);
+
+    await processPayout("challenge-1");
+
+    expect(mocks.query).toHaveBeenCalledWith(
+      expect.stringContaining("'skipped_dust'"),
+      ["challenge-1", "user-1", "GADDR1", "0"]
+    );
+    expect(mocks.updatePayoutStatus).not.toHaveBeenCalledWith(
+      "payout-user-1",
+      "skipped_dust",
+      undefined,
+      "amount below MIN_TRANSFERABLE"
+    );
+    expect(mocks.submitBatchPayout).toHaveBeenCalledTimes(1);
+    const recipients = mocks.submitBatchPayout.mock.calls[0][0] as { address: string }[];
+    expect(recipients.map((r) => r.address)).toEqual(["GADDR0"]);
+  });
 });

@@ -68,6 +68,8 @@ export function BrandKitForm({ apiToken }: BrandKitFormProps) {
   const [logoKey, setLogoKey] = useState<string | null>(null);
   const [productImageKeys, setProductImageKeys] = useState<string[]>([]);
   const [secondTier, setSecondTier] = useState({ entryFeeUsdc: "", prizePoolUsdc: "" });
+  const [fallbackNotice, setFallbackNotice] = useState<string | null>(null);
+  const [createdBrandId, setCreatedBrandId] = useState<string | null>(null);
 
   const hasRequiredFields = fields.name.trim() !== "" && fields.poolAmountUsdc.trim() !== "";
   const hasValidColors =
@@ -183,6 +185,14 @@ export function BrandKitForm({ apiToken }: BrandKitFormProps) {
           },
           { skipErrorToast: true }
         );
+
+        if (challengeRes.data?.isUsingFallback) {
+          setCreatedBrandId(brandId);
+          setFallbackNotice(
+            "Quiz created, but distractor pool is empty so fallback options were used. Add more active brands to improve quiz quality."
+          );
+          return;
+        }
 
         // Deposit info is now fetched server-side from /challenges/:id/deposit-info
         // Do NOT include secrets in URL query params
@@ -485,6 +495,25 @@ export function BrandKitForm({ apiToken }: BrandKitFormProps) {
           </div>
         </CardContent>
       </Card>
+
+      {fallbackNotice && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900"
+        >
+          <p>{fallbackNotice}</p>
+          {createdBrandId && (
+            <button
+              type="button"
+              className="mt-2 font-medium underline"
+              onClick={() => router.push(`/brand/${createdBrandId}`)}
+            >
+              Continue to brand page
+            </button>
+          )}
+        </div>
+      )}
 
       {error && (
         <p

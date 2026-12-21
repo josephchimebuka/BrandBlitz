@@ -210,6 +210,41 @@ export async function processPayout(challengeId: string): Promise<void> {
     );
 
     if (amountStroops < 1n) {
+      try {
+        await query(
+          `INSERT INTO payouts (challenge_id, user_id, stellar_address, amount_stroops, status, error_message)
+           VALUES ($1, $2, $3, $4, 'skipped_dust', 'amount below MIN_TRANSFERABLE')
+           ON CONFLICT (challenge_id, user_id) DO UPDATE
+             SET status = CASE
+                   WHEN payouts.status IN ('sent', 'confirmed', 'skipped_dust') THEN payouts.status
+                   ELSE 'skipped_dust'
+                 END,
+                 error_message = CASE
+                   WHEN payouts.status IN ('sent', 'confirmed', 'skipped_dust') THEN payouts.error_message
+                   ELSE 'amount below MIN_TRANSFERABLE'
+                 END`,
+          [challengeId, winner.userId, winner.stellarAddress, amountStroops.toString()]
+        );
+      } catch (err) {
+        if (isFraudBlockError(err)) {
+          logger.warn("Payout blocked by DB fraud guard", {
+            challengeId,
+            userId: winner.userId,
+          });
+          await query(
+            `INSERT INTO audit_log (actor_id, action, entity, entity_key, after)
+             VALUES (NULL, $1, $2, $3, $4::jsonb)`,
+            [
+              "payout_blocked_fraud",
+              "payout",
+              `${challengeId}:${winner.userId}`,
+              JSON.stringify({ challengeId, userId: winner.userId }),
+            ]
+          );
+          continue;
+        }
+        throw err;
+      }
       continue;
     }
 
